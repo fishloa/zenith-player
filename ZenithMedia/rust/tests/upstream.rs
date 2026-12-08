@@ -128,28 +128,42 @@ fn garbled_channels_reject_parameter_sets() {
 
 /// transmux 0.27.2/0.27.3 (#1348): ORF III's DSM-CC carousel (PID 0x1C90)
 /// repeats packets; every degradation record names the PID. 180 excess
-/// repeats + 7 gaps. The streaming demux announces no Data track for the
-/// carousel, so the records carry no track.
+/// repeats + 7 gaps. Silent PMT entries ahead of the carousel hold its Data
+/// track until the demux steps over them; under the Device backlog that took
+/// until finish() before transmux 0.35.0 (#4843). Records after the
+/// announcement name the track.
 #[test]
-fn orf3_carousel_damage_has_pid() {
+fn orf3_carousel_damage_has_pid_and_track() {
     use transmux::ir::DemuxEvent;
     let mut d = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Device));
     let mut records = vec![];
-    let mut drain = |d: &mut transmux::StreamingTsDemux| {
-        while let Some(ev) = d.poll_event() {
-            if let DemuxEvent::InputDegraded { provenance, .. } = ev {
-                records.push(provenance);
+    let mut data_track = None;
+    let mut announced_live = false;
+    let data = fixture("streams/orf-3.raw.ts");
+    let chunks: Vec<_> = data.chunks(65536).collect();
+    for i in 0..=chunks.len() {
+        match chunks.get(i) {
+            Some(c) => d.feed(c).expect("demux feed"),
+            None => {
+                announced_live = data_track.is_some();
+                d.finish().expect("demux finish")
             }
         }
-    };
-    for c in fixture("streams/orf-3.raw.ts").chunks(65536) {
-        d.feed(c).expect("demux feed");
-        drain(&mut d);
+        while let Some(ev) = d.poll_event() {
+            match ev {
+                DemuxEvent::TrackAdded(t) if t.source_pid.map(|p| p.value()) == Some(0x1C90) => data_track = Some(t.track_id),
+                DemuxEvent::InputDegraded { provenance, track, .. } if provenance.pid.map(|p| p.value()) == Some(0x1C90) => {
+                    records.push((data_track, track))
+                }
+                _ => {}
+            }
+        }
     }
-    d.finish().expect("demux finish");
-    drain(&mut d);
-    let on_carousel: Vec<_> = records.iter().filter(|p| p.pid.map(|p| p.value()) == Some(0x1C90)).collect();
-    assert_eq!(on_carousel.len(), 187, "all {} records: {:?}", records.len(), records.first());
+    assert!(announced_live, "Data track announced before finish");
+    assert_eq!(records.len(), 187);
+    let after: Vec<_> = records.iter().filter(|(known, _)| known.is_some()).collect();
+    assert!(!after.is_empty());
+    assert!(after.iter().all(|(known, track)| track == known), "records after the announcement name the Data track");
 }
 
 /// transmux ClockReference (live-buffer's PCR input): on every raw capture

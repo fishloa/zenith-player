@@ -10,13 +10,13 @@ description = "Thin C ABI over transmux streaming TS demux and oxideav-mp2 for t
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-transmux = "=0.34.1"
-broadcast-common = "=15.1.0"
-buffering-runtime = "=0.6.1"
-broadcast-client = "=0.9.1"
+transmux = "=0.35.0"
+broadcast-common = "=15.2.0"
+buffering-runtime = "=0.7.0"
+broadcast-client = "=0.10.0"
 broadcast-core = "=0.1.1"
-broadcast-bitstream = "=0.1.1"
-broadcast-auth = "=0.10.1"
+broadcast-bitstream = "=0.2.0"
+broadcast-auth = "=0.11.0"
 oxideav-mp2 = "=0.0.11"
 http = "1"
 url = "2"
