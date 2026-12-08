@@ -60,7 +60,7 @@ fn live_join_from_mid_stream() {
 /// transmux 0.25.6 (#1171): rejected parameter sets on (clean, garbled) input.
 fn invalid_parameter_sets(data: &[u8]) -> usize {
     use transmux::ir::{DemuxEvent, InputDegradation};
-    let mut d = transmux::StreamingTsDemux::new();
+    let mut d = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Device));
     let mut n = 0;
     let mut count = |d: &mut transmux::StreamingTsDemux| {
         while let Some(ev) = d.poll_event() {
@@ -127,17 +127,29 @@ fn garbled_channels_reject_parameter_sets() {
 }
 
 /// transmux 0.27.2/0.27.3 (#1348): ORF III's DSM-CC carousel (PID 0x1C90)
-/// repeats packets; every degradation record names the PID and, since
-/// 0.27.3, the Data track it belongs to. 180 excess repeats + 7 gaps.
+/// repeats packets; every degradation record names the PID. 180 excess
+/// repeats + 7 gaps. The streaming demux announces no Data track for the
+/// carousel, so the records carry no track.
 #[test]
-fn orf3_carousel_damage_has_pid_and_track() {
-    use broadcast_common::Unpackage;
-    let media = transmux::TsDemux::new().unpackage(&fixture("streams/orf-3.raw.ts")).expect("demux");
-    assert_eq!(media.degraded_at.len(), media.degraded.len());
-    let on_carousel: Vec<_> =
-        media.degraded_at.iter().filter(|r| r.provenance.pid.map(|p| p.value()) == Some(0x1C90)).collect();
-    assert_eq!(on_carousel.len(), 187, "all {} records: {:?}", media.degraded_at.len(), media.degraded_at.first());
-    assert!(on_carousel.iter().all(|r| r.track.is_some()), "track resolved for the Data track");
+fn orf3_carousel_damage_has_pid() {
+    use transmux::ir::DemuxEvent;
+    let mut d = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Device));
+    let mut records = vec![];
+    let mut drain = |d: &mut transmux::StreamingTsDemux| {
+        while let Some(ev) = d.poll_event() {
+            if let DemuxEvent::InputDegraded { provenance, .. } = ev {
+                records.push(provenance);
+            }
+        }
+    };
+    for c in fixture("streams/orf-3.raw.ts").chunks(65536) {
+        d.feed(c).expect("demux feed");
+        drain(&mut d);
+    }
+    d.finish().expect("demux finish");
+    drain(&mut d);
+    let on_carousel: Vec<_> = records.iter().filter(|p| p.pid.map(|p| p.value()) == Some(0x1C90)).collect();
+    assert_eq!(on_carousel.len(), 187, "all {} records: {:?}", records.len(), records.first());
 }
 
 /// transmux ClockReference (live-buffer's PCR input): on every raw capture
@@ -155,7 +167,7 @@ fn clock_references_one_pid_per_capture() {
             continue;
         }
         let data = std::fs::read(&p).unwrap();
-        let mut d = transmux::StreamingTsDemux::new();
+        let mut d = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Device));
         let mut pids = std::collections::BTreeMap::<u16, usize>::new();
         let (mut disc, mut n) = (0, 0);
         let mut drain = |d: &mut transmux::StreamingTsDemux| {

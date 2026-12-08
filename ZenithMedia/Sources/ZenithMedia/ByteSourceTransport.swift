@@ -73,6 +73,12 @@ final class ByteSourceTransport: Transport, @unchecked Sendable {
         tasks.removeValue(forKey: conn)
     }
 
+    func pauseRead(conn: UInt32) {
+    }
+
+    func resumeRead(conn: UInt32) {
+    }
+
     func invalidate() {
         for conn in tasks.keys { cancelled.insert(conn) }
         for t in tasks.values { t.cancel() }

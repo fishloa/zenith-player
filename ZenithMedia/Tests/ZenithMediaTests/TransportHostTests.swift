@@ -43,6 +43,30 @@ final class TransportHostTests: XCTestCase {
         XCTAssertEqual(s.requests.first?.headers["x-a"], "1")
     }
 
+    func testPausedReadDeliversNothingUntilResumed() async throws {
+        let chunks = (0..<40).map { Data(repeating: UInt8($0), count: 1000) }
+        let s = try LoopbackHTTPServer { _ in TestResponse(status: 200, chunks: chunks) }
+        defer { s.stop() }
+        let log = Log(); let h = host(log)
+        h.start(conn: 7, method: "GET", url: try await s.baseURL().appendingPathComponent("x.ts"), headers: [], range: nil)
+        for _ in 0..<200 {
+            log.lock.lock(); let got = log.bytes[7]?.count ?? 0; log.lock.unlock()
+            if got > 0 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        q.sync { h.pauseRead(conn: 7) }
+        try await Task.sleep(for: .milliseconds(300))
+        log.lock.lock(); let settled = log.bytes[7]?.count ?? 0; log.lock.unlock()
+        try await Task.sleep(for: .milliseconds(400))
+        log.lock.lock(); let later = log.bytes[7]?.count ?? 0; let closedWhilePaused = log.closed.count; log.lock.unlock()
+        XCTAssertEqual(later, settled)
+        XCTAssertLessThan(later, 40_000)
+        XCTAssertEqual(closedWhilePaused, 0)
+        q.sync { h.resumeRead(conn: 7) }
+        try await waitClosed(log, 1)
+        XCTAssertEqual(log.bytes[7]?.count, 40_000)
+    }
+
     func testCookiesAreKeptByTheHostNotPassedOn() async throws {
         let s = try LoopbackHTTPServer { r in
             r.path == "/a"

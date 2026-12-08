@@ -53,6 +53,8 @@ public enum SessionAction: Sendable {
     case wake(atMicros: UInt64)
     case tcpConnect(conn: UInt32, host: String, port: UInt16, tls: Bool)
     case send(conn: UInt32, bytes: Data)
+    case pauseRead(conn: UInt32)
+    case resumeRead(conn: UInt32)
 }
 
 extension SessionAction: Equatable {
@@ -68,6 +70,8 @@ extension SessionAction: Equatable {
             return ac == bc && ah == bh && ap == bp && at == bt
         case (.send(let ac, let ab), .send(let bc, let bb)):
             return ac == bc && ab == bb
+        case (.pauseRead(let a), .pauseRead(let b)), (.resumeRead(let a), .resumeRead(let b)):
+            return a == b
         default:
             return false
         }
@@ -143,6 +147,10 @@ final class ZMSession {
                     bytes = Data()
                 }
                 return .send(conn: a.conn, bytes: bytes)
+            case UInt32(ZM_ACT_PAUSE_READ):
+                return .pauseRead(conn: a.conn)
+            case UInt32(ZM_ACT_RESUME_READ):
+                return .resumeRead(conn: a.conn)
             default:
                 continue
             }

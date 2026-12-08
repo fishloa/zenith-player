@@ -1,11 +1,12 @@
 //! StreamingTsDemux → flat events for the Apple side. No parsing of its own:
 //! every field comes from transmux (codec config, timing, RAP detection).
 
-use broadcast_common::Serialize;
+use broadcast_bitstream::interlace::VideoScan;
+use broadcast_bitstream::nal::{access_unit_is_rap, NalCodec};
+use broadcast_core::{Profile, Serialize};
 use transmux::ir::{CodecConfig, DemuxEvent, DisplayGeometry, DisplayInfo, Sample, TrackSpec};
 use transmux::{
-    access_unit_is_rap, video_picture_facts, DropReason, JoinDecision, LiveJoin, NalCodec, StreamingTsDemux,
-    VideoScan,
+    video_picture_facts, DropReason, JoinDecision, LiveJoin, StreamingTsDemux, TsDemuxLimits,
 };
 
 /// R1: role of an audio track (transmux AudioRole).
@@ -162,7 +163,7 @@ impl Default for Demux {
 impl Demux {
     pub fn new() -> Self {
         Demux {
-            inner: StreamingTsDemux::new(),
+            inner: StreamingTsDemux::new(TsDemuxLimits::for_profile(Profile::Device)),
             conv: Converter::new(),
             last_pcr_27mhz: None,
         }
@@ -268,7 +269,7 @@ impl Converter {
                 Some(_) => Join::Keep,
             },
         };
-        let facts = self.configs.get(&track_id).and_then(|c| video_picture_facts(c, &sample.data));
+        let facts = self.configs.get(&track_id).and_then(|c| video_picture_facts(c, sample));
         Some(SampleOut {
             track_id,
             pts,
@@ -277,8 +278,8 @@ impl Converter {
             is_sync: sample.flags.is_sync,
             is_rap,
             join,
-            fields: facts.map_or(0, |f| f.fields),
-            bottom_field_first: facts.and_then(|f| f.bottom_field_first),
+            fields: facts.map_or(0, |f| f.fields()),
+            bottom_field_first: facts.and_then(|f| f.bottom_field_first()),
             data: sample.data.to_vec(),
             geometry: Some(geometry_of(sample.display.as_deref())),
         })
@@ -387,12 +388,12 @@ fn track_info(spec: &TrackSpec) -> Option<TrackInfo> {
 /// no colour description present). Inferred VUI defaults are not signalled.
 fn colour_of(g: &DisplayGeometry) -> Option<Colour> {
     let vst = g.video_signal?;
-    let c = vst.colour?;
+    let c = vst.colour()?;
     Some(Colour {
-        primaries: c.primaries.code(),
-        transfer: c.transfer.code(),
-        matrix: c.matrix.code(),
-        full_range: vst.full_range,
+        primaries: c.primaries().code(),
+        transfer: c.transfer().code(),
+        matrix: c.matrix().code(),
+        full_range: vst.full_range(),
     })
 }
 

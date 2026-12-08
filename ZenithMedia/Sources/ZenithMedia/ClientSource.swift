@@ -222,6 +222,10 @@ public final class ClientSource: @unchecked Sendable {
                 transport.connect(conn: conn, host: host, port: port, tls: tls)
             case .send(let conn, let bytes):
                 transport.send(conn: conn, bytes: bytes)
+            case .pauseRead(let conn):
+                transport.pauseRead(conn: conn)
+            case .resumeRead(let conn):
+                transport.resumeRead(conn: conn)
             case .wake(let at):
                 scheduleWake(atMicros: at)
             }

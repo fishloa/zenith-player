@@ -321,6 +321,26 @@ struct HeldAction {
     bytes: Option<Vec<u8>>,
 }
 
+impl HeldAction {
+    fn conn_only(kind: u32, conn: u32) -> Self {
+        HeldAction {
+            method: None,
+            url: None,
+            headers: None,
+            kind,
+            conn,
+            has_range: false,
+            range_start: 0,
+            range_len: 0,
+            wake_us: 0,
+            host: None,
+            port: 0,
+            tls: false,
+            bytes: None,
+        }
+    }
+}
+
 struct HeldEvent {
     client_event: session::ClientEvent,
     auth_scheme: Option<CString>,
@@ -480,7 +500,7 @@ pub unsafe extern "C" fn zm_session_poll_action(
                     hs.push('\n');
                 }
                 let (has_range, range_start, range_len) = match byte_range {
-                    Some(r) => (true, r.offset, r.len.get()),
+                    Some(r) => (true, r.offset(), r.len()),
                     None => (false, 0, 0),
                 };
                 break HeldAction {
@@ -567,6 +587,8 @@ pub unsafe extern "C" fn zm_session_poll_action(
                     bytes: Some(bytes),
                 };
             }
+            broadcast_client::Action::PauseRead { conn } => break HeldAction::conn_only(6, conn.get()),
+            broadcast_client::Action::ResumeRead { conn } => break HeldAction::conn_only(7, conn.get()),
             _ => continue,
         }
     };
@@ -819,7 +841,7 @@ pub unsafe extern "C" fn zm_session_set_password(
     let u = CStr::from_ptr(user).to_string_lossy().into_owned();
     let p = CStr::from_ptr(password).to_string_lossy().into_owned();
     zs.client
-        .set_credentials(broadcast_client::Credentials::new(u, p))
+        .set_credentials(broadcast_auth::Credentials::new(u, p))
 }
 
 /// # Safety
@@ -832,7 +854,7 @@ pub unsafe extern "C" fn zm_session_set_bearer(s: *mut ZmSession, token: *const 
     let zs = &mut *s;
     let t = CStr::from_ptr(token).to_string_lossy().into_owned();
     zs.client
-        .set_credentials(broadcast_client::Credentials::bearer(t))
+        .set_credentials(broadcast_auth::Credentials::bearer(t))
 }
 
 /// # Safety
@@ -1071,6 +1093,54 @@ mod ffi_tests {
             zm_session_set_rendered_tracks(s, ids.as_ptr(), ids.len(), 0);
             zm_session_on_playback_position(s, 0, false, 0);
             zm_session_hint(s, 1);
+            zm_session_free(s);
+        }
+    }
+
+    #[test]
+    fn session_read_ahead_pauses_and_resumes() {
+        let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/demo/sintel.ts");
+        let Ok(bytes) = std::fs::read(p) else { eprintln!("skip: {p} missing"); return };
+        let url = CString::new("http://a.example/sintel.ts").unwrap();
+        let s = unsafe { zm_session_open(url.as_ptr(), 0) };
+        assert!(!s.is_null());
+        unsafe {
+            let mut a: ZmAction = std::mem::zeroed();
+            while !(zm_session_poll_action(s, 0, &mut a) && a.kind == 1) {}
+            let conn = a.conn;
+            let h = CString::new("Content-Type: video/mp2t\n").unwrap();
+            zm_session_on_response(s, conn, 200, h.as_ptr(), 0);
+            let mut first_pts = None;
+            let mut last_pts = 0i64;
+            let mut paused = false;
+            let mut e: ZmEvent = std::mem::zeroed();
+            for chunk in bytes.chunks(64 * 1024) {
+                zm_session_on_data(s, conn, chunk.as_ptr(), chunk.len(), 0);
+                while zm_session_poll(s, &mut e) {
+                    if e.kind == 4 {
+                        first_pts.get_or_insert(e.pts);
+                        last_pts = last_pts.max(e.pts);
+                    }
+                }
+                while zm_session_poll_action(s, 0, &mut a) {
+                    if a.kind == 6 {
+                        assert_eq!(a.conn, conn);
+                        paused = true;
+                    }
+                }
+                if paused { break }
+            }
+            assert!(paused, "no pause-read action after the whole file");
+            assert!(first_pts.is_some());
+            zm_session_on_playback_position(s, 1, true, (last_pts as u64) * 300);
+            let mut resumed = false;
+            while zm_session_poll_action(s, 1, &mut a) {
+                if a.kind == 7 {
+                    assert_eq!(a.conn, conn);
+                    resumed = true;
+                }
+            }
+            assert!(resumed, "no resume-read action once playback reached the newest sample");
             zm_session_free(s);
         }
     }

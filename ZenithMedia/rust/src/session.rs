@@ -3,9 +3,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub static RECORD_BUFFER_INPUTS: AtomicBool = AtomicBool::new(false);
 
-use broadcast_client::{Config, ConnId, Error as BcError, Event as BcEvent, Session};
+use broadcast_client::{Config, ConnId, Error as BcError, Event as BcEvent, Session, SourceKind};
 use broadcast_common::clock33::Clock27;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::ids::TrackId;
+use broadcast_core::stage::Instant as Timestamp;
+use broadcast_core::Profile;
 use std::time::Duration;
 use transmux::TrackSpec;
 
@@ -67,7 +69,7 @@ pub(crate) fn micros_u64(d: Duration) -> u64 {
 }
 
 fn client_config(start_us: u64) -> Config {
-    let mut config = Config::default();
+    let mut config = Config::for_profile(Profile::Device, SourceKind::Auto);
     if start_us > 0 {
         let p = &mut config.buffer.policy;
         p.initial = Duration::from_micros(start_us).clamp(p.min, p.max);
@@ -102,7 +104,7 @@ impl Client {
         if !(lower.starts_with("http://") || lower.starts_with("https://")
             || lower.starts_with("rtsp://") || lower.starts_with("rtsps://"))
         {
-            return Err(BcError::UnsupportedScheme { scheme: url.to_string() });
+            return Err(BcError::InvalidUrl(format!("unsupported scheme: {url}")));
         }
         let parsed = url::Url::parse(url).map_err(|e| BcError::InvalidUrl(e.to_string()))?;
         let config = client_config(start_us);
@@ -175,8 +177,8 @@ impl Client {
         log.write(&mut text).is_ok() && std::fs::write(path, text).is_ok()
     }
 
-    pub fn set_credentials(&mut self, c: broadcast_client::Credentials) -> bool {
-        self.session.set_credentials(Timestamp::from_micros(self.now_us), c).is_ok()
+    pub fn set_credentials(&mut self, c: broadcast_auth::Credentials) -> bool {
+        self.session.set_credentials(c, Timestamp::from_micros(self.now_us)).is_ok()
     }
 
     pub fn stall_memory(&self) -> (u64, u64) {
@@ -191,28 +193,28 @@ impl Client {
     pub fn on_playback_position(&mut self, now_us: u64, pos: Option<u64>) {
         self.now_us = now_us;
         let pos = pos.map(Clock27::from_27mhz_wrapping);
-        self.session.on_playback_position(Timestamp::from_micros(now_us), pos);
+        self.session.on_playback_position(pos, Timestamp::from_micros(now_us));
     }
 
     pub fn set_rendered_tracks(&mut self, now_us: u64, ids: &[u32]) {
         self.now_us = now_us;
-        let tracks: Vec<transmux::TrackId> = ids.iter().copied().map(transmux::TrackId::new).collect();
-        self.session.set_rendered_tracks(Timestamp::from_micros(now_us), &tracks);
+        let tracks: Vec<TrackId> = ids.iter().copied().map(TrackId::new).collect();
+        self.session.set_rendered_tracks(&tracks, Timestamp::from_micros(now_us));
     }
 
     pub fn hint(&mut self, code: u32) {
         let h = match code {
-            1 => broadcast_client::BufferHint::InputDegraded,
-            2 => broadcast_client::BufferHint::InputRecovered,
-            3 => broadcast_client::BufferHint::SyncLoss,
-            4 => broadcast_client::BufferHint::PcrDiscontinuity,
+            1 => buffering_runtime::Hint::InputDegraded,
+            2 => buffering_runtime::Hint::InputRecovered,
+            3 => buffering_runtime::Hint::SyncLoss,
+            4 => buffering_runtime::Hint::PcrDiscontinuity,
             _ => return,
         };
-        self.session.hint(Timestamp::from_micros(self.now_us), h);
+        self.session.hint(h, Timestamp::from_micros(self.now_us));
     }
 
     pub fn select_variant(&mut self, index: usize) -> bool {
-        self.session.select_variant(Timestamp::from_micros(self.now_us), index).is_ok()
+        self.session.select_variant(index, Timestamp::from_micros(self.now_us)).is_ok()
     }
 
     pub fn reconnect(&mut self, now_us: u64) {
@@ -339,16 +341,17 @@ impl Client {
                     .variants
                     .iter()
                     .map(|v| {
-                        let bw = if v.bandwidth == 0 {
+                        let bw = if v.variant.bandwidth == 0 {
                             String::new()
                         } else {
-                            v.bandwidth.to_string()
+                            v.variant.bandwidth.to_string()
                         };
                         let res = v
+                            .variant
                             .resolution
                             .map(|(w, h)| format!("{}x{}", w, h))
                             .unwrap_or_default();
-                        let codecs = v.codecs.clone().unwrap_or_default();
+                        let codecs = v.variant.codecs.clone().unwrap_or_default();
                         format!("{}\t{}\t{}", bw, res, codecs)
                     })
                     .collect();
@@ -472,7 +475,7 @@ mod tests {
         let (conn, _, _) = first_request(&mut c);
         c.on_response(conn, 401, &[("WWW-Authenticate".into(), "Basic realm=\"tv\"".into())], 0);
         while c.poll_event().is_some() {}
-        c.set_credentials(broadcast_client::Credentials::new("u", "p"));
+        c.set_credentials(broadcast_auth::Credentials::new("u", "p"));
         let (_, _, headers) = first_request(&mut c);
         assert!(headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v.starts_with("Basic ")));
     }
@@ -480,8 +483,8 @@ mod tests {
     #[test]
     fn set_credentials_rejects_crlf_injection() {
         let mut c = Client::open("http://example.invalid/x.ts", 0).unwrap();
-        assert!(!c.set_credentials(broadcast_client::Credentials::new("u", "p\r\nX: y")));
-        assert!(c.set_credentials(broadcast_client::Credentials::new("u", "p")));
+        assert!(!c.set_credentials(broadcast_auth::Credentials::new("u", "p\r\nX: y")));
+        assert!(c.set_credentials(broadcast_auth::Credentials::new("u", "p")));
     }
 
     #[test]

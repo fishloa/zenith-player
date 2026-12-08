@@ -75,7 +75,7 @@ ptrdiff_t zm_mpa_decode(zm_mpa *m, const uint8_t *frame, size_t len, int16_t *ou
                         uint32_t *channels, uint32_t *rate, uint32_t labels[8]);
 
 /* ---- session (broadcast-client) ---- */
-enum { ZM_ACT_NONE = 0, ZM_ACT_HTTP = 1, ZM_ACT_CLOSE = 2, ZM_ACT_WAKE = 3, ZM_ACT_TCP_CONNECT = 4, ZM_ACT_SEND = 5 };
+enum { ZM_ACT_NONE = 0, ZM_ACT_HTTP = 1, ZM_ACT_CLOSE = 2, ZM_ACT_WAKE = 3, ZM_ACT_TCP_CONNECT = 4, ZM_ACT_SEND = 5, ZM_ACT_PAUSE_READ = 6, ZM_ACT_RESUME_READ = 7 };
 
 typedef struct {
     uint32_t kind;

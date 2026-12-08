@@ -16,6 +16,8 @@ final class TransportHost: NSObject, URLSessionDataDelegate, Transport {
 
     private var connections: [UInt32: NWConnection] = [:]
     private var tcpClosed: Set<UInt32> = []
+    private var pausedReads: Set<UInt32> = []
+    private var parkedReceives: [UInt32: NWConnection] = [:]
     var tcpConnectionCount: Int { connections.count }
 
     init(queue: DispatchQueue,
@@ -43,6 +45,7 @@ final class TransportHost: NSObject, URLSessionDataDelegate, Transport {
     func start(conn: UInt32, method: String, url: URL, headers: [(String, String)], range: ClosedRange<UInt64>?) {
         reported.remove(conn)
         endedByChallenge.remove(conn)
+        clearPause(conn)
         var request = URLRequest(url: url)
         request.httpMethod = method
         for (k, v) in headers { request.setValue(v, forHTTPHeaderField: k) }
@@ -64,6 +67,7 @@ final class TransportHost: NSObject, URLSessionDataDelegate, Transport {
             existing.cancel()
         }
         tcpClosed.remove(conn)
+        clearPause(conn)
         guard let nwPort = NWEndpoint.Port(rawValue: port) else {
             onClosed(conn, "bad port")
             return
@@ -79,7 +83,7 @@ final class TransportHost: NSObject, URLSessionDataDelegate, Transport {
             case .ready:
                 guard !self.tcpClosed.contains(conn) else { return }
                 self.onConnected(conn)
-                self.receive(conn: conn, connection: connection)
+                self.armReceive(conn: conn, connection: connection)
             case .failed(let error):
                 guard !self.tcpClosed.contains(conn) else {
                     connection.cancel()
@@ -125,7 +129,33 @@ final class TransportHost: NSObject, URLSessionDataDelegate, Transport {
                 self.onClosed(conn, error.localizedDescription)
                 return
             }
-            self.receive(conn: conn, connection: connection)
+            self.armReceive(conn: conn, connection: connection)
+        }
+    }
+
+    private func armReceive(conn: UInt32, connection: NWConnection) {
+        if pausedReads.contains(conn) {
+            parkedReceives[conn] = connection
+        } else {
+            receive(conn: conn, connection: connection)
+        }
+    }
+
+    private func clearPause(_ conn: UInt32) {
+        pausedReads.remove(conn)
+        parkedReceives.removeValue(forKey: conn)
+    }
+
+    func pauseRead(conn: UInt32) {
+        guard pausedReads.insert(conn).inserted else { return }
+        tasks[conn]?.suspend()
+    }
+
+    func resumeRead(conn: UInt32) {
+        guard pausedReads.remove(conn) != nil else { return }
+        tasks[conn]?.resume()
+        if let c = parkedReceives.removeValue(forKey: conn), connections[conn] === c, !tcpClosed.contains(conn) {
+            receive(conn: conn, connection: c)
         }
     }
 
@@ -135,6 +165,7 @@ final class TransportHost: NSObject, URLSessionDataDelegate, Transport {
     }
 
     func cancel(conn: UInt32) {
+        clearPause(conn)
         tasks[conn]?.cancel()
         if let t = tasks.removeValue(forKey: conn) {
             reverse.removeValue(forKey: ObjectIdentifier(t))
@@ -146,6 +177,8 @@ final class TransportHost: NSObject, URLSessionDataDelegate, Transport {
     }
 
     func invalidate() {
+        pausedReads.removeAll()
+        parkedReceives.removeAll()
         for t in tasks.values { t.cancel() }
         tasks.removeAll()
         reverse.removeAll()
