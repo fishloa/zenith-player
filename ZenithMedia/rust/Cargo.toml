@@ -13,7 +13,7 @@ crate-type = ["staticlib", "rlib"]
 transmux = "=0.35.0"
 broadcast-common = "=15.2.0"
 buffering-runtime = "=0.7.0"
-broadcast-client = "=0.10.0"
+broadcast-client = "=0.10.1"
 broadcast-core = "=0.1.1"
 broadcast-bitstream = "=0.2.0"
 broadcast-auth = "=0.11.0"
