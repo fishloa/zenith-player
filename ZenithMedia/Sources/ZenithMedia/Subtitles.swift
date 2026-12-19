@@ -105,7 +105,7 @@ public final class SubtitleOverlay: @unchecked Sendable {
     private var shown: Int64?
     /// The PTS (90 kHz) of the cue on screen, nil when nothing is shown. Main queue.
     public var shownPTS: Int64? { shown }
-    private var observer: Any?
+    private var timer: DispatchSourceTimer?
 
     public init() {
         layer.masksToBounds = true
@@ -114,10 +114,18 @@ public final class SubtitleOverlay: @unchecked Sendable {
         #endif
     }
 
+    /// Polls the clock: a periodic time observer fired once and then never
+    /// again on live RAI 1, whose PTS sit just below the 33-bit wrap and so
+    /// start the clock far below zero.
     func attach(to synchronizer: AVSampleBufferRenderSynchronizer) {
-        observer = synchronizer.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 25), queue: .main) { [weak self] t in
-            self?.tick(t)
+        let t = DispatchSource.makeTimerSource(queue: .main)
+        t.schedule(deadline: .now(), repeating: .milliseconds(40))
+        t.setEventHandler { [weak self, weak synchronizer] in
+            guard let synchronizer, synchronizer.rate != 0 else { return }
+            self?.tick(synchronizer.currentTime())
         }
+        t.resume()
+        timer = t
     }
 
     func add(_ cue: SubtitleCue) {
