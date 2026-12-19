@@ -88,6 +88,7 @@ pub struct Client {
     now_us: u64,
     inputs: Vec<buffering_runtime::input_log::Input>,
     subtitles: Option<crate::subtitles::Decoder>,
+    media_pts: Option<i64>,
 }
 
 impl Client {
@@ -125,6 +126,7 @@ impl Client {
             now_us,
             inputs: Vec::new(),
             subtitles: None,
+            media_pts: None,
         })
     }
 
@@ -281,11 +283,20 @@ impl Client {
                     if let Some(pts) = sample.timing.and_then(|t| t.pts()) {
                         let mut cues = Vec::new();
                         d.push(pts as u64, &sample.data, &mut cues);
-                        self.pending.extend(cues.into_iter().map(ClientEvent::Subtitle));
+                        let media = self.media_pts;
+                        self.pending.extend(cues.into_iter().map(|mut c| {
+                            if let Some(m) = media {
+                                c.set_pts(on_media_clock(c.pts(), m));
+                            }
+                            ClientEvent::Subtitle(c)
+                        }));
                     }
                     return;
                 }
                 if let Some(so) = self.conv.sample(track.value(), &sample, join) {
+                    if self.known.get(&track.value()).is_some_and(|t| t.timescale.get() == 90_000) {
+                        self.media_pts = Some(so.pts);
+                    }
                     self.pending
                         .push_back(ClientEvent::Media(DemuxEvent::Sample(so)));
                 }
@@ -557,4 +568,14 @@ mod tests {
         assert_eq!(pause_reason_code(&broadcast_client::PauseReason::Discontinuity), 3);
         assert_eq!(pause_reason_code(&broadcast_client::PauseReason::Reprime), 4);
     }
+}
+
+/// A subtitle PTS (33-bit) placed on the media samples' timeline. Inserters
+/// with their own clock (RAI teletext runs 16 h off the video) are shown when
+/// they arrive, as receivers do.
+fn on_media_clock(pts: i64, media: i64) -> i64 {
+    const WRAP: i64 = 1 << 33;
+    let d = (pts - media).rem_euclid(WRAP);
+    let d = if d >= WRAP / 2 { d - WRAP } else { d };
+    if d.abs() <= 10 * 90_000 { media + d } else { media }
 }

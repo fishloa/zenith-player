@@ -743,7 +743,7 @@ fn fill_session_event(out: &mut ZmEvent, held: &HeldEvent) {
         }
         session::ClientEvent::Subtitle(cue) => {
             out.kind = 17;
-            out.pts = cue.pts() as i64;
+            out.pts = cue.pts();
             if let subtitles::Cue::Show { timeout_us, width, height, pieces, .. } = cue {
                 out.status = 1;
                 out.status_value = timeout_us.unwrap_or(u64::MAX);

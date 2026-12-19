@@ -6,12 +6,22 @@ final class SubtitleTests: XCTestCase {
     private final class Collected: @unchecked Sendable {
         let lock = NSLock()
         var cues: [SubtitleCue] = []
+        var video: UInt32?
+        var lastVideo: Int64?
         func add(_ e: [ClientEvent]) {
             lock.lock()
-            for ev in e { if case .subtitle(let c) = ev { cues.append(c) } }
+            for ev in e {
+                switch ev {
+                case .subtitle(let c): cues.append(c)
+                case .media(.trackAdded(let t)) where t.width > 0: video = t.trackID
+                case .media(.sample(let s)) where s.trackID == video: lastVideo = s.pts
+                default: break
+                }
+            }
             lock.unlock()
         }
         var all: [SubtitleCue] { lock.lock(); defer { lock.unlock() }; return cues }
+        var videoPTS: Int64? { lock.lock(); defer { lock.unlock() }; return lastVideo }
     }
 
     private func tf1Options() throws -> [SubtitleOption] {
@@ -48,6 +58,27 @@ final class SubtitleTests: XCTestCase {
             XCTAssertLessThanOrEqual(rect.maxX, shown.display.width)
             XCTAssertLessThanOrEqual(rect.maxY, shown.display.height)
         }
+    }
+
+    func testTeletextOnAForeignClockFollowsThePicture() async throws {
+        let bytes = try Fixtures.data("streams/rai-1.teletext.raw.ts")
+        let opts = Fixtures.tracks(try Fixtures.events("streams/rai-1.teletext.raw.ts")).flatMap { t in
+            SubtitleService.services(in: t.descriptors).map { SubtitleOption(trackID: t.trackID, service: $0) }
+        }
+        let pick = try XCTUnwrap(opts.first { $0.language == "ita" })
+        let chunks = stride(from: 0, to: bytes.count, by: 188 * 700).map { bytes.subdata(in: $0..<min($0 + 188 * 700, bytes.count)) }
+        let s = try LoopbackHTTPServer { _ in TestResponse(status: 200, headers: ["Content-Type": "video/mp2t"], chunks: chunks) }
+        defer { s.stop() }
+        let c = Collected()
+        let url = try await s.baseURL().appendingPathComponent("rai-1.ts")
+        let src = try XCTUnwrap(ClientSource(url: url, onEvents: c.add))
+        src.selectSubtitles(pick)
+        src.start()
+        for _ in 0..<500 where !c.all.contains(where: { !$0.pieces.isEmpty }) { try await Task.sleep(for: .milliseconds(20)) }
+        src.close()
+        let shown = try XCTUnwrap(c.all.first { !$0.pieces.isEmpty })
+        let video = try XCTUnwrap(c.videoPTS)
+        XCTAssertLessThan(abs(shown.pts - video), 10 * 90_000, "cue at \(shown.pts), picture at \(video)")
     }
 
     private func cue(_ seconds: Double, timeout: Double? = nil, clear: Bool = false) -> SubtitleCue {

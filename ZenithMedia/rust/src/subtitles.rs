@@ -75,14 +75,20 @@ pub enum Piece {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cue {
-    Show { pts: u64, timeout_us: Option<u64>, width: u16, height: u16, pieces: Vec<Piece> },
-    Clear { pts: u64 },
+    Show { pts: i64, timeout_us: Option<u64>, width: u16, height: u16, pieces: Vec<Piece> },
+    Clear { pts: i64 },
 }
 
 impl Cue {
-    pub fn pts(&self) -> u64 {
+    pub fn pts(&self) -> i64 {
         match self {
             Cue::Show { pts, .. } | Cue::Clear { pts } => *pts,
+        }
+    }
+
+    pub fn set_pts(&mut self, to: i64) {
+        match self {
+            Cue::Show { pts, .. } | Cue::Clear { pts } => *pts = to,
         }
     }
 }
@@ -169,14 +175,14 @@ fn cue(ev: SubtitleEvent) -> Cue {
                 }
             }
             Cue::Show {
-                pts,
+                pts: pts as i64,
                 timeout_us: timeout.map(|d| d.as_micros() as u64),
                 width: display.width,
                 height: display.height,
                 pieces,
             }
         }
-        SubtitleEvent::Clear { pts } => Cue::Clear { pts },
-        other => Cue::Clear { pts: other.pts() },
+        SubtitleEvent::Clear { pts } => Cue::Clear { pts: pts as i64 },
+        other => Cue::Clear { pts: other.pts() as i64 },
     }
 }
