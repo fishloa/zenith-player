@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreMedia
 import XCTest
 @testable import ZenithMedia
@@ -79,6 +80,21 @@ final class SubtitleTests: XCTestCase {
         let shown = try XCTUnwrap(c.all.first { !$0.pieces.isEmpty })
         let video = try XCTUnwrap(c.videoPTS)
         XCTAssertLessThan(abs(shown.pts - video), 10 * 90_000, "cue at \(shown.pts), picture at \(video)")
+    }
+
+    @MainActor
+    func testDoubleHeightTeletextRowIsNotClipped() async throws {
+        let sync = AVSampleBufferRenderSynchronizer()
+        let overlay = SubtitleOverlay()
+        overlay.layer.frame = CGRect(x: 0, y: 0, width: 960, height: 540)
+        overlay.attach(to: sync)
+        sync.setRate(1, time: at(10))
+        let text = "und Gretel auf dem Programm Hänsel"
+        overlay.add(SubtitleCue(pts: Int64(10.1 * 90_000), timeout: nil, display: CGSize(width: 720, height: 576),
+                                pieces: [.text(row: 22, col: 3, doubleHeight: true, foreground: 7, background: 0, text)]))
+        for _ in 0..<50 where overlay.shownPTS == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let row = try XCTUnwrap(overlay.layer.sublayers?.first as? CATextLayer)
+        XCTAssertGreaterThanOrEqual(row.bounds.width, row.preferredFrameSize().width)
     }
 
     private func cue(_ seconds: Double, timeout: Double? = nil, clear: Bool = false) -> SubtitleCue {

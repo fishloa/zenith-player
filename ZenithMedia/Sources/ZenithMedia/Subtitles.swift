@@ -190,13 +190,15 @@ public final class SubtitleOverlay: @unchecked Sendable {
                 let cellW = b.width * 0.8 / 40, cellH = b.height * 0.9 / 25
                 let l = CATextLayer()
                 l.string = s
-                l.fontSize = cellH * (dh ? 1.7 : 0.85)
+                l.fontSize = min(cellH * 0.85, cellW / 0.61)
                 l.font = CGFont("Menlo-Regular" as CFString)
                 l.foregroundColor = Self.teletext(fg)
                 l.backgroundColor = Self.teletext(bg)
                 l.contentsScale = 2
-                l.frame = CGRect(x: b.width * 0.1 + CGFloat(col) * cellW, y: b.height * 0.05 + CGFloat(row) * cellH,
-                                 width: CGFloat(s.count) * cellW, height: cellH * (dh ? 2 : 1))
+                l.anchorPoint = .zero
+                l.bounds = CGRect(x: 0, y: 0, width: CGFloat(s.count) * cellW, height: cellH)
+                l.position = CGPoint(x: b.width * 0.1 + CGFloat(col) * cellW, y: b.height * 0.05 + CGFloat(row) * cellH)
+                if dh { l.transform = CATransform3DMakeScale(1, 2, 1) }
                 subs.append(l)
             }
         }
