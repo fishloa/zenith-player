@@ -6,6 +6,7 @@
 pub mod demux;
 pub mod mpa;
 pub mod session;
+pub mod subtitles;
 
 use demux::{Demux, Event};
 use session::Client;
@@ -343,6 +344,7 @@ impl HeldAction {
 
 struct HeldEvent {
     client_event: session::ClientEvent,
+    texts: Vec<Option<CString>>,
     auth_scheme: Option<CString>,
     auth_realm: Option<CString>,
     auth_origin: Option<CString>,
@@ -359,7 +361,17 @@ impl HeldEvent {
             auth_origin: None,
             auth_metadata: None,
             text: None,
+            texts: Vec::new(),
         };
+        if let session::ClientEvent::Subtitle(subtitles::Cue::Show { pieces, .. }) = &h.client_event {
+            h.texts = pieces
+                .iter()
+                .map(|p| match p {
+                    subtitles::Piece::Text { text, .. } => CString::new(text.clone()).ok(),
+                    _ => None,
+                })
+                .collect();
+        }
         if let session::ClientEvent::AuthRequired {
             scheme,
             realm,
@@ -728,6 +740,18 @@ fn fill_session_event(out: &mut ZmEvent, held: &HeldEvent) {
                 .text
                 .as_ref()
                 .map_or(std::ptr::null(), |c| c.as_ptr());
+        }
+        session::ClientEvent::Subtitle(cue) => {
+            out.kind = 17;
+            out.pts = cue.pts() as i64;
+            if let subtitles::Cue::Show { timeout_us, width, height, pieces, .. } = cue {
+                out.status = 1;
+                out.status_value = timeout_us.unwrap_or(u64::MAX);
+                (out.width, out.height) = (*width, *height);
+                out.data_len = pieces.len();
+            } else {
+                out.status = 2;
+            }
         }
         session::ClientEvent::ServerRefused { status, retry_after, .. } => {
             out.kind = 16;
@@ -1144,4 +1168,111 @@ mod ffi_tests {
             zm_session_free(s);
         }
     }
+}
+
+#[repr(C)]
+pub struct ZmSubtitleService {
+    pub kind: u32,
+    pub page_a: u16,
+    pub page_b: u16,
+    pub hard_of_hearing: bool,
+    pub language: [u8; 4],
+}
+
+#[repr(C)]
+pub struct ZmSubtitlePiece {
+    pub kind: u32,
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
+    pub rgba: *const u8,
+    pub rgba_len: usize,
+    pub row: u8,
+    pub col: u8,
+    pub double_height: bool,
+    pub foreground: u8,
+    pub background: u8,
+    pub text: *const std::ffi::c_char,
+}
+
+fn service_of(kind: u32, page_a: u16, page_b: u16) -> Option<subtitles::ServiceKind> {
+    match kind {
+        1 => Some(subtitles::ServiceKind::Dvb { composition_page_id: page_a, ancillary_page_id: page_b }),
+        2 => Some(subtitles::ServiceKind::Teletext { magazine: page_a as u8, page: page_b as u8 }),
+        _ => None,
+    }
+}
+
+/// # Safety
+/// `descriptors` points to `len` bytes (or is null with len 0); `out` has room for `cap` entries.
+#[no_mangle]
+pub unsafe extern "C" fn zm_subtitle_services(
+    descriptors: *const u8,
+    len: usize,
+    out: *mut ZmSubtitleService,
+    cap: usize,
+) -> usize {
+    if descriptors.is_null() || out.is_null() {
+        return 0;
+    }
+    let found = subtitles::services(std::slice::from_raw_parts(descriptors, len));
+    let mut n = 0;
+    for svc in found.iter().take(cap) {
+        let (kind, page_a, page_b) = match svc.kind {
+            subtitles::ServiceKind::Dvb { composition_page_id, ancillary_page_id } => (1, composition_page_id, ancillary_page_id),
+            subtitles::ServiceKind::Teletext { magazine, page } => (2, u16::from(magazine), u16::from(page)),
+        };
+        let mut language = [0u8; 4];
+        for (i, b) in svc.language.bytes().take(3).enumerate() {
+            language[i] = b;
+        }
+        *out.add(n) = ZmSubtitleService { kind, page_a, page_b, hard_of_hearing: svc.hard_of_hearing, language };
+        n += 1;
+    }
+    n
+}
+
+/// # Safety
+/// `s` is valid. `track_id` 0 turns subtitles off.
+#[no_mangle]
+pub unsafe extern "C" fn zm_session_select_subtitles(s: *mut ZmSession, track_id: u32, kind: u32, page_a: u16, page_b: u16) {
+    if s.is_null() {
+        return;
+    }
+    let choice = (track_id != 0).then(|| service_of(kind, page_a, page_b)).flatten().map(|k| {
+        (track_id, subtitles::Service { kind: k, language: String::new(), hard_of_hearing: false })
+    });
+    (*s).client.select_subtitles(choice);
+}
+
+/// # Safety
+/// `s` and `out` are valid. Reads piece `index` of the subtitle event last
+/// returned by `zm_session_poll`; pointers stay valid until the next poll.
+#[no_mangle]
+pub unsafe extern "C" fn zm_session_subtitle_piece(s: *mut ZmSession, index: usize, out: *mut ZmSubtitlePiece) -> bool {
+    if s.is_null() || out.is_null() {
+        return false;
+    }
+    let Some(held) = (*s).held_event.as_ref() else { return false };
+    let session::ClientEvent::Subtitle(subtitles::Cue::Show { pieces, .. }) = &held.client_event else { return false };
+    let Some(p) = pieces.get(index) else { return false };
+    let mut o = ZmSubtitlePiece {
+        kind: 0, x: 0, y: 0, width: 0, height: 0, rgba: std::ptr::null(), rgba_len: 0,
+        row: 0, col: 0, double_height: false, foreground: 7, background: 0, text: std::ptr::null(),
+    };
+    match p {
+        subtitles::Piece::Bitmap { x, y, width, height, rgba } => {
+            o.kind = 1;
+            (o.x, o.y, o.width, o.height) = (*x, *y, *width, *height);
+            (o.rgba, o.rgba_len) = (rgba.as_ptr(), rgba.len());
+        }
+        subtitles::Piece::Text { row, col, double_height, foreground, background, .. } => {
+            o.kind = 2;
+            (o.row, o.col, o.double_height, o.foreground, o.background) = (*row, *col, *double_height, *foreground, *background);
+            o.text = held.texts.get(index).and_then(|t| t.as_ref()).map_or(std::ptr::null(), |c| c.as_ptr());
+        }
+    }
+    *out = o;
+    true
 }

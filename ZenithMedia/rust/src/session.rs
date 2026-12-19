@@ -52,6 +52,7 @@ pub enum ClientEvent {
         chosen: usize,
         lines: Vec<String>,
     },
+    Subtitle(crate::subtitles::Cue),
 }
 
 pub fn pause_reason_code(r: &broadcast_client::PauseReason) -> u32 {
@@ -86,6 +87,7 @@ pub struct Client {
     pending: VecDeque<ClientEvent>,
     now_us: u64,
     inputs: Vec<buffering_runtime::input_log::Input>,
+    subtitles: Option<crate::subtitles::Decoder>,
 }
 
 impl Client {
@@ -122,6 +124,7 @@ impl Client {
             pending: VecDeque::new(),
             now_us,
             inputs: Vec::new(),
+            subtitles: None,
         })
     }
 
@@ -227,6 +230,10 @@ impl Client {
         self.conv.rejoin(track_id);
     }
 
+    pub fn select_subtitles(&mut self, choice: Option<(u32, crate::subtitles::Service)>) {
+        self.subtitles = choice.map(|(track, service)| crate::subtitles::Decoder::new(track, &service));
+    }
+
     pub fn close(&mut self) {
         self.session.close(Timestamp::from_micros(self.now_us));
         self.pending.clear();
@@ -270,6 +277,14 @@ impl Client {
                 }
             }
             BcEvent::Sample { track, sample, join } => {
+                if let Some(d) = self.subtitles.as_mut().filter(|d| d.track_id == track.value()) {
+                    if let Some(pts) = sample.timing.and_then(|t| t.pts()) {
+                        let mut cues = Vec::new();
+                        d.push(pts as u64, &sample.data, &mut cues);
+                        self.pending.extend(cues.into_iter().map(ClientEvent::Subtitle));
+                    }
+                    return;
+                }
                 if let Some(so) = self.conv.sample(track.value(), &sample, join) {
                     self.pending
                         .push_back(ClientEvent::Media(DemuxEvent::Sample(so)));
