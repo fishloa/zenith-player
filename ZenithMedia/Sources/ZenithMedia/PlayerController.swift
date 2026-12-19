@@ -230,6 +230,16 @@ public final class PlayerController {
         chosenAudioTrack = trackID
         currentPipe?.selectAudio(trackID)
     }
+
+    /// The channel's subtitle services (PMT order) and the one shown (nil: off).
+    public private(set) var subtitleTracks: [SubtitleOption] = []
+    public private(set) var chosenSubtitle: SubtitleOption?
+
+    public func selectSubtitles(_ option: SubtitleOption?) {
+        chosenSubtitle = option
+        renderer.subtitles.clear()
+        currentSource?.selectSubtitles(option)
+    }
     /// the session stall memory, carried across connections and channels
     /// (session scope: it describes the network path, not one channel).
     private var stallMemory: (peak: UInt64, age: UInt64)?
@@ -290,6 +300,7 @@ public final class PlayerController {
         currentURL = nil
         currentCredential = nil
         chosenAudioTrack = nil; audioTracks = []; playingAudioTrack = nil
+        chosenSubtitle = nil; subtitleTracks = []
         serverRefusal = nil
         let gen = generation
         let pipe = Pipeline(renderer: renderer, policy: policy, chooseAudio: chooseAudio,
@@ -311,6 +322,7 @@ public final class PlayerController {
         currentURL = url
         currentCredential = credential
         chosenAudioTrack = nil; audioTracks = []; playingAudioTrack = nil
+        chosenSubtitle = nil; subtitleTracks = []
         serverRefusal = nil
         let gen = generation
         let pipe = Pipeline(renderer: renderer, policy: policy, chooseAudio: chooseAudio,
@@ -372,6 +384,8 @@ public final class PlayerController {
                 if let r = s.stats.outputFrameRate, r != self.outputFrameRate { self.outputFrameRate = r }
                 let opts = pipe.audioOptions
                 if opts != self.audioTracks { self.audioTracks = opts }
+                let subs = pipe.subtitleOptions
+                if subs != self.subtitleTracks { self.subtitleTracks = subs }
                 if s.stats.audioTrack != self.playingAudioTrack { self.playingAudioTrack = s.stats.audioTrack }
                 if s.state == .running { played = true }
                 if let ae = pipe.sessionAuthEvent {
@@ -539,6 +553,7 @@ final class Pipeline: @unchecked Sendable {
     /// The viewer's audio choice (queue-confined); nil = automatic.
     private var chosenAudio: UInt32?
     private var pubAudioOptions: [AudioTrackOption] = []
+    private var pubSubtitleOptions: [SubtitleOption] = []
     /// Field order: the override if given, else learned from the samples'
     /// slice headers / pic_struct (transmux R3); broadcast default TFF.
     private var tff = true
@@ -628,6 +643,7 @@ final class Pipeline: @unchecked Sendable {
     var aborted: Bool { lock.lock(); defer { lock.unlock() }; return _aborted }
 
     var audioOptions: [AudioTrackOption] { lock.lock(); defer { lock.unlock() }; return pubAudioOptions }
+    var subtitleOptions: [SubtitleOption] { lock.lock(); defer { lock.unlock() }; return pubSubtitleOptions }
 
     func selectAudio(_ trackID: UInt32?) {
         queue.async {
@@ -681,6 +697,8 @@ final class Pipeline: @unchecked Sendable {
                     self.lock.lock(); self.pubAuth = ev; self.lock.unlock()
                 case .finite:
                     self.lock.lock(); self.pubFinite = true; self.lock.unlock()
+                case .subtitle(let cue):
+                    self.renderer.subtitles.add(cue)
                 default: break
                 }
             }
@@ -749,10 +767,12 @@ final class Pipeline: @unchecked Sendable {
                 updateRenderedTracks()
             }
             pickAudio(switching: false)
+            publishSubtitles()
         case .trackRemoved(let id):
             tracks[id] = nil
             pendingGeometry[id] = nil
             pickAudio(switching: true)
+            publishSubtitles()
         case .displayChanged(let id, _, let par, let colour):
             // Applies from the first picture of the new state, which follows
             // in decode order; the decode worker is serial, so taking it
@@ -776,6 +796,13 @@ final class Pipeline: @unchecked Sendable {
                 note("skip", CMTime(value: s.pts, timescale: t.timescale), "track=\(s.trackID) selected=\(audio.map { String($0.info.trackID) } ?? "none")")
             }
         }
+    }
+
+    private func publishSubtitles() {
+        let options = tracks.values.sorted { $0.pid < $1.pid }.flatMap { t in
+            SubtitleService.services(in: t.descriptors).map { SubtitleOption(trackID: t.trackID, service: $0) }
+        }
+        lock.lock(); pubSubtitleOptions = options; lock.unlock()
     }
 
     /// Choose the audio track: the viewer's choice if it is on the channel,

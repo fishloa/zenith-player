@@ -5,6 +5,19 @@ import AVKit   // UIWindow.avDisplayManager
 import SwiftUI
 import ZenithMedia
 
+/// The subtitle layer covers the picture's rect (aspect fit, 16:9 until the
+/// first frame is known).
+@MainActor func placeSubtitles(_ renderer: Renderer, in bounds: CGRect) {
+    let size = renderer.displayedFormat.map { CMVideoFormatDescriptionGetPresentationDimensions($0, usePixelAspectRatio: true, useCleanAperture: true) }
+    let aspect = size.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil } ?? CGSize(width: 16, height: 9)
+    let rect = AVMakeRect(aspectRatio: aspect, insideRect: bounds)
+    guard renderer.subtitles.layer.frame != rect else { return }
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    renderer.subtitles.layer.frame = rect
+    CATransaction.commit()
+    renderer.subtitles.layout()
+}
+
 #if os(macOS)
 import AppKit
 
@@ -15,22 +28,26 @@ struct PlayerLayerView: NSViewRepresentable {
 
     final class LayerHost: NSView {
         let displayLayer: AVSampleBufferDisplayLayer
-        init(displayLayer: AVSampleBufferDisplayLayer) {
-            self.displayLayer = displayLayer
+        let renderer: Renderer
+        init(renderer: Renderer) {
+            self.renderer = renderer
+            self.displayLayer = renderer.displayLayer
             super.init(frame: .zero)
             wantsLayer = true
             layer?.backgroundColor = NSColor.black.cgColor
             layer?.addSublayer(displayLayer)
+            layer?.addSublayer(renderer.subtitles.layer)
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
         override func layout() {
             super.layout()
             displayLayer.frame = bounds
+            placeSubtitles(renderer, in: bounds)
         }
     }
 
-    func makeNSView(context: Context) -> LayerHost { LayerHost(displayLayer: renderer.displayLayer) }
-    func updateNSView(_ nsView: LayerHost, context: Context) {}
+    func makeNSView(context: Context) -> LayerHost { LayerHost(renderer: renderer) }
+    func updateNSView(_ nsView: LayerHost, context: Context) { placeSubtitles(renderer, in: nsView.bounds) }
 }
 #else
 import UIKit
@@ -53,9 +70,11 @@ struct PlayerLayerView: UIViewRepresentable {
 
     final class LayerHost: UIView {
         let displayLayer: AVSampleBufferDisplayLayer
+        let renderer: Renderer
         var claimsLayer = true
-        init(displayLayer: AVSampleBufferDisplayLayer) {
-            self.displayLayer = displayLayer
+        init(renderer: Renderer) {
+            self.renderer = renderer
+            self.displayLayer = renderer.displayLayer
             super.init(frame: .zero)
             backgroundColor = .black
             autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -66,13 +85,16 @@ struct PlayerLayerView: UIViewRepresentable {
             super.layoutSubviews()
             adoptLayer()
             displayLayer.frame = bounds
+            placeSubtitles(renderer, in: bounds)
         }
         /// One display layer can sit in only one host: the grid preview and the
         /// full-screen player share it, so whichever is on screen takes it back.
         func adoptLayer() {
             guard claimsLayer, displayLayer.superlayer !== layer else { return }
             layer.addSublayer(displayLayer)
+            layer.addSublayer(renderer.subtitles.layer)
             displayLayer.frame = bounds
+            placeSubtitles(renderer, in: bounds)
         }
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -98,10 +120,11 @@ struct PlayerLayerView: UIViewRepresentable {
         #endif
     }
 
-    func makeUIView(context: Context) -> LayerHost { LayerHost(displayLayer: renderer.displayLayer) }
+    func makeUIView(context: Context) -> LayerHost { LayerHost(renderer: renderer) }
     func updateUIView(_ uiView: LayerHost, context: Context) {
         uiView.claimsLayer = claimsLayer
         uiView.adoptLayer()
+        if uiView.claimsLayer { placeSubtitles(renderer, in: uiView.bounds) }
         #if os(tvOS)
         if matchesDisplayMode {
             uiView.requestDisplayMode(frameRate: frameRate, format: renderer.displayedFormat)

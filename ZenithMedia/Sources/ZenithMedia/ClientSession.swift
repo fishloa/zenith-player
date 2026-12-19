@@ -44,6 +44,7 @@ public enum ClientEvent: Sendable {
     case buffer(BufferEvent)
     case variants(chosen: Int, lines: [String])
     case error(name: String, fatal: Bool)
+    case subtitle(SubtitleCue)
     case serverRefused(status: Int, retryAfter: TimeInterval?, reason: String?)
 }
 
@@ -240,6 +241,11 @@ final class ZMSession {
         zm_session_hint(handle, code)
     }
 
+    func selectSubtitles(track: UInt32, service: SubtitleService?) {
+        let f: (kind: UInt32, a: UInt16, b: UInt16) = service?.ffi ?? (0, 0, 0)
+        zm_session_select_subtitles(handle, service == nil ? 0 : track, f.kind, f.a, f.b)
+    }
+
     func selectVariant(_ index: Int) -> Bool {
         zm_session_select_variant(handle, index)
     }
@@ -309,6 +315,16 @@ final class ZMSession {
         case UInt32(ZM_EV_ERROR):
             let name = ev.text != nil ? String(cString: ev.text!) : ""
             return .error(name: name, fatal: ev.status != 0)
+        case UInt32(ZM_EV_SUBTITLE):
+            var pieces: [SubtitleCue.Piece] = []
+            if ev.status == 1 {
+                for i in 0..<ev.data_len {
+                    var p = zm_subtitle_piece()
+                    if zm_session_subtitle_piece(handle, i, &p), let piece = SubtitleCue.Piece.from(p) { pieces.append(piece) }
+                }
+            }
+            return .subtitle(SubtitleCue(pts: ev.pts, timeout: ev.status == 1 && ev.status_value != UInt64.max ? Double(ev.status_value) / 1e6 : nil,
+                                         display: CGSize(width: Int(ev.width), height: Int(ev.height)), pieces: pieces))
         case UInt32(ZM_EV_SERVER_REFUSED):
             let status = Int(ev.http_status)
             let retryAfter: TimeInterval? = ev.status_value == 0 ? nil : Double(ev.status_value) / 1e6

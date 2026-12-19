@@ -118,6 +118,14 @@ public final class ClientSource: @unchecked Sendable {
         }
     }
 
+    public func selectSubtitles(_ option: SubtitleOption?) {
+        queue.async { [weak self] in
+            guard let self, !self.closed else { return }
+            self.session.selectSubtitles(track: option?.trackID ?? 0, service: option?.service)
+            self.pump()
+        }
+    }
+
     public func selectVariant(_ index: Int) {
         queue.async { [weak self] in
             guard let self, !self.closed else { return }

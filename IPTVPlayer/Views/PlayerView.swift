@@ -27,6 +27,8 @@ struct PlayerView: View {
     /// playing. Needed when the player is shared with the grid preview's.
     private let onChannelChange: ((Channel) -> Void)?
     @State private var showEPG = false
+    @AppStorage("subtitleLanguage") private var subtitleLanguage = ""
+    @AppStorage("subtitleHardOfHearing") private var subtitleHardOfHearing = false
     @Environment(\.scenePhase) private var scenePhase
 
     #if os(macOS)
@@ -113,7 +115,7 @@ struct PlayerView: View {
                             }
                             .buttonStyle(_InvisibleButtonStyle())
                             // Long-press select: choose the audio track.
-                            .contextMenu { audioMenuItems }
+                            .contextMenu { audioMenuItems; subtitleMenuItems }
                             #endif
                         }
                     }
@@ -200,6 +202,19 @@ struct PlayerView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Audio track")
                 }
+                if !player.subtitleTracks.isEmpty {
+                    Menu {
+                        subtitleMenuItems
+                    } label: {
+                        Image(systemName: player.chosenSubtitle == nil ? "captions.bubble" : "captions.bubble.fill")
+                            .font(.system(size: 30))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, .gray.opacity(0.6))
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Subtitles")
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
@@ -239,6 +254,13 @@ struct PlayerView: View {
                 sleepActivity = nil
             }
             #endif
+        }
+        .onChange(of: player.subtitleTracks) { _, tracks in
+            guard player.chosenSubtitle == nil, !subtitleLanguage.isEmpty else { return }
+            let same = tracks.filter { $0.language == subtitleLanguage }
+            if let pick = same.first(where: { $0.hardOfHearing == subtitleHardOfHearing }) ?? same.first {
+                player.selectSubtitles(pick)
+            }
         }
         .onChange(of: player.stats.rebuffers) { _, _ in PlaybackLog.stall(currentChannel.id, player.stats) }
         .onChange(of: player.stats.restarts) { _, _ in PlaybackLog.stall(currentChannel.id, player.stats, kind: "restart") }
@@ -296,6 +318,28 @@ struct PlayerView: View {
                         Label(t.label, systemImage: player.chosenAudioTrack == t.id ? "checkmark" : "speaker.wave.2")
                     } else {
                         Text(t.label)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var subtitleMenuItems: some View {
+        if !player.subtitleTracks.isEmpty {
+            Section("Subtitles") {
+                Button {
+                    player.selectSubtitles(nil)
+                    subtitleLanguage = ""
+                } label: {
+                    if player.chosenSubtitle == nil { Label("Off", systemImage: "checkmark") } else { Text("Off") }
+                }
+                ForEach(player.subtitleTracks) { t in
+                    Button {
+                        player.selectSubtitles(t)
+                        subtitleLanguage = t.language
+                        subtitleHardOfHearing = t.hardOfHearing
+                    } label: {
+                        if player.chosenSubtitle?.id == t.id { Label(t.label, systemImage: "checkmark") } else { Text(t.label) }
                     }
                 }
             }

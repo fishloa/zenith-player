@@ -19,7 +19,7 @@ enum { ZM_EV_NONE = 0, ZM_EV_TRACK_ADDED = 1, ZM_EV_TRACK_UPDATED = 2,
 enum { ZM_EV_STATUS = 7, ZM_EV_AUTH_REQUIRED = 8, ZM_EV_AUTH_REJECTED = 9,
        ZM_EV_FORBIDDEN = 10, ZM_EV_STARVED = 11, ZM_EV_FINITE = 12,
        ZM_EV_BUFFER = 13, ZM_EV_VARIANTS = 14, ZM_EV_ERROR = 15,
-       ZM_EV_SERVER_REFUSED = 16 };
+       ZM_EV_SERVER_REFUSED = 16, ZM_EV_SUBTITLE = 17 };
 
 typedef struct {
     uint32_t kind;
@@ -118,6 +118,29 @@ void zm_session_on_playback_position(zm_session *s, uint64_t now_us, bool has_po
 void zm_session_set_rendered_tracks(zm_session *s, const uint32_t *ids, size_t n, uint64_t now_us);
 void zm_session_hint(zm_session *s, uint32_t code);
 bool zm_session_select_variant(zm_session *s, size_t index);
+
+typedef struct {
+    uint32_t kind;
+    uint16_t page_a;
+    uint16_t page_b;
+    bool hard_of_hearing;
+    uint8_t language[4];
+} zm_subtitle_service;
+
+typedef struct {
+    uint32_t kind;
+    uint16_t x, y, width, height;
+    const uint8_t *rgba;
+    size_t rgba_len;
+    uint8_t row, col;
+    bool double_height;
+    uint8_t foreground, background;
+    const char *text;
+} zm_subtitle_piece;
+
+size_t zm_subtitle_services(const uint8_t *descriptors, size_t len, zm_subtitle_service *out, size_t cap);
+void zm_session_select_subtitles(zm_session *s, uint32_t track_id, uint32_t kind, uint16_t page_a, uint16_t page_b);
+bool zm_session_subtitle_piece(zm_session *s, size_t index, zm_subtitle_piece *out);
 /* Newest PCR seen by the demuxer since the last call (27 MHz ticks). */
 bool zm_demux_take_pcr(zm_demux *p, uint64_t *out);
 

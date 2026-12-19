@@ -20,6 +20,7 @@ import Foundation
 public final class Renderer: @unchecked Sendable {
     public let displayLayer = AVSampleBufferDisplayLayer()
     public let synchronizer = AVSampleBufferRenderSynchronizer()
+    public let subtitles = SubtitleOverlay()
     /// Replaced on every flush (see flushLocked()).
     public private(set) var audio: AVSampleBufferAudioRenderer
 
@@ -135,6 +136,7 @@ public final class Renderer: @unchecked Sendable {
         audio = AVSampleBufferAudioRenderer()
         displayLayer.videoGravity = .resizeAspect
         synchronizer.addRenderer(displayLayer)
+        subtitles.attach(to: synchronizer)
         if audioOutput { synchronizer.addRenderer(audio) }
     }
 
@@ -282,6 +284,7 @@ public final class Renderer: @unchecked Sendable {
 
     private func flushLocked() {
         flushCount += 1
+        subtitles.clear()
         videoBacklog.removeAll(); audioBacklog.removeAll()
         videoRequested = false; audioRequested = false
         videoFormat = nil
