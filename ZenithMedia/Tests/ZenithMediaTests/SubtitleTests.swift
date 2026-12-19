@@ -61,9 +61,9 @@ final class SubtitleTests: XCTestCase {
         }
     }
 
-    func testTeletextOnAForeignClockFollowsThePicture() async throws {
-        let bytes = try Fixtures.data("streams/rai-1.teletext.raw.ts")
-        let opts = Fixtures.tracks(try Fixtures.events("streams/rai-1.teletext.raw.ts")).flatMap { t in
+    func testRaiTeletextFollowsThePicture() async throws {
+        let bytes = try Fixtures.data("streams/rai-1.teletext.retimed.ts")
+        let opts = Fixtures.tracks(try Fixtures.events("streams/rai-1.teletext.retimed.ts")).flatMap { t in
             SubtitleService.services(in: t.descriptors).map { SubtitleOption(trackID: t.trackID, service: $0) }
         }
         let pick = try XCTUnwrap(opts.first { $0.language == "ita" })

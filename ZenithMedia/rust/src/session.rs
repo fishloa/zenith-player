@@ -568,14 +568,30 @@ mod tests {
         assert_eq!(pause_reason_code(&broadcast_client::PauseReason::Discontinuity), 3);
         assert_eq!(pause_reason_code(&broadcast_client::PauseReason::Reprime), 4);
     }
+
+    #[test]
+    fn subtitle_pts_follows_the_media_timeline_across_the_wrap() {
+        let pts = 6_876_831_877;
+        let media = 6_876_891_676 - (1 << 33);
+        assert_eq!(on_media_clock(pts, media), media + (6_876_831_877 - 6_876_891_676));
+    }
+
+    #[test]
+    fn subtitle_pts_on_the_same_base_is_unchanged() {
+        assert_eq!(on_media_clock(900_000, 905_000), 900_000);
+    }
+
+    #[test]
+    fn far_off_subtitle_pts_is_not_snapped() {
+        assert_eq!(on_media_clock(900_000 + 3_600 * 90_000, 900_000), 900_000 + 3_600 * 90_000);
+    }
 }
 
-/// A subtitle PTS (33-bit) placed on the media samples' timeline. Inserters
-/// with their own clock (RAI teletext runs 16 h off the video) are shown when
-/// they arrive, as receivers do.
+/// A subtitle PTS (33-bit) placed on the media samples' timeline, which may
+/// sit 2^33 below the raw value on streams just under the wrap.
 fn on_media_clock(pts: i64, media: i64) -> i64 {
     const WRAP: i64 = 1 << 33;
     let d = (pts - media).rem_euclid(WRAP);
     let d = if d >= WRAP / 2 { d - WRAP } else { d };
-    if d.abs() <= 10 * 90_000 { media + d } else { media }
+    media + d
 }
