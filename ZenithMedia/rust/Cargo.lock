@@ -970,9 +970,9 @@ checksum = "ad7d3f647f560b2e5c7d7da6d9326223893247feb3e086a388a14654683aa2f2"
 
 [[package]]
 name = "isobmff"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ddee13ed7424a4ea514286c90d7e22e6a12aef53cc60015942b8b7db8fa8a30f"
+checksum = "a2f30a616440a5ffb46e17a87e12285ec8ea485f2aecc5158b549f19a999aae6"
 dependencies = [
  "broadcast-core",
  "serde",
@@ -1720,9 +1720,9 @@ checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
 name = "transmux"
-version = "0.35.2"
+version = "0.35.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a1a947db5fa459c030fe712709808bcce601b725d21fa604fbddaea2d20df5e3"
+checksum = "80fb19b14922a06b6c8223433a2eb7233c16d7f73b263713c408805540ea7d06"
 dependencies = [
  "aes",
  "broadcast-bitstream",
