@@ -13,6 +13,7 @@ struct PlayerLayerHost: UIViewRepresentable {
         let v = LayerView()
         v.backgroundColor = .black
         v.layer.addSublayer(PlayerHarness.renderer.displayLayer)
+        v.layer.addSublayer(PlayerHarness.renderer.subtitles.layer)
         return v
     }
     func updateUIView(_ uiView: UIView, context: Context) {}
@@ -63,6 +64,9 @@ struct DecodeProbeApp: App {
                     await Throughput.run(url: u) { line in lines.append(line); ProbeLog.emit(line) }
                 } else if let i = args.firstIndex(of: "-syncgap"), args.indices.contains(i + 1) {
                     await SyncGapExperiment.run(id: args[i + 1]) { line in lines.append(line); ProbeLog.emit(line) }
+                } else if let i = args.firstIndex(of: "-subtitles") {
+                    let secs = args.indices.contains(i + 1) ? Int(args[i + 1]) ?? 90 : 90
+                    await SubtitleCheck.run(seconds: secs) { line in lines.append(line); ProbeLog.emit(line) }
                 } else if let i = args.firstIndex(of: "-soak") {
                     let secs = args.indices.contains(i + 1) ? Int(args[i + 1]) ?? 60 : 60
                     await LiveSoak.run(seconds: secs) { line in lines.append(line); ProbeLog.emit(line) }

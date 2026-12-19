@@ -103,6 +103,8 @@ public final class SubtitleOverlay: @unchecked Sendable {
     private let lock = NSLock()
     private var cues: [SubtitleCue] = []
     private var shown: Int64?
+    /// The PTS (90 kHz) of the cue on screen, nil when nothing is shown. Main queue.
+    public var shownPTS: Int64? { shown }
     private var observer: Any?
 
     public init() {

@@ -99,7 +99,7 @@ public final class Upscaler: @unchecked Sendable {
     /// texture is allocated once per size and reused.
     private final class Scaler {
         let encode: (_ color: MTLTexture, _ output: MTLTexture, _ cmd: MTLCommandBuffer) -> Void
-        @available(tvOS 27.1, *)
+        @available(tvOS 27.2, *)
         init?(_ key: Key, device: MTLDevice) {
             let d = MTLFXSpatialScalerDescriptor()
             d.inputWidth = key.w
@@ -143,7 +143,7 @@ public final class Upscaler: @unchecked Sendable {
 
     /// nil when MetalFX spatial scaling is not available on this device.
     public init?() {
-        guard #available(tvOS 27.1, *),
+        guard #available(tvOS 27.2, *),
               let device = MTLCreateSystemDefaultDevice(),
               MTLFXSpatialScalerDescriptor.supportsDevice(device),
               let queue = device.makeCommandQueue() else { return nil }
@@ -288,7 +288,7 @@ public final class Upscaler: @unchecked Sendable {
 
     private func scaler(for key: Key) -> Scaler? {
         if let s = scalers[key] { return s }
-        guard #available(tvOS 27.1, *), let s = Scaler(key, device: device) else { return nil }
+        guard #available(tvOS 27.2, *), let s = Scaler(key, device: device) else { return nil }
         if scalers.count >= 4 { scalers.removeAll(keepingCapacity: true) }
         scalers[key] = s
         return s
